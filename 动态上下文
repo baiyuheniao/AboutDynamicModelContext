@@ -1,6 +1,6 @@
 传统Transformer架构存在一个问题：
 在长上下文推理过程中，模型犯错是常有的事情，这些错误会被记录在模型的上下文里面，从而干扰到推理时性能与上下文的纯净度。模型不能改变自己的前文，只能输出自己的下文。
-如果能够让模型拥有改变前文的能力，也许模型最终的推理质量会更上一层（或许性能也会有提升）？
+如果能够让模型拥有改变前文的能力，也许模型最终的推理质量会更上一层？
 
 现在想到的技术路线有：
 
@@ -28,7 +28,7 @@
 
 
 上面这段是我最近这两天的一点思考。
-就在刚刚和GPT聊了一下，自己涨了点知识说是。而且社区和学术界已经有前人探索过了。下面我大概记录记录。看到的人就当看个乐子就好：）
+就在昨天晚上和GPT聊了一下，自己涨了点知识说是。社区和学术界已经有前人探索过了。下面我大概记录记录。看到的人就当看个乐子就好：）
 
 首先我们应该明确一下什么是干净的上下文。对于现在而言，一个上下文的内容可以这么分：
 1.不可变的
@@ -46,37 +46,45 @@
 我写在上面的第一个方法其实现在就可以做，简单写个工具就好。而且工具有个好处就是其比较“算法”，可以写规则，按照刚刚上面写的规则来规定怎么改、能改啥之类的。
 这个路线社区有研究的，比方说MemGPT，Canvas of Thoughts这种。
 
-然后是关于第二个方法。这个方法我上面写的有点问题。“数学上设想中等价于正常Token”，仔细想想是不对的。正常模型是这么生成：\(p(x_{t+1}\mid x_{\leq t})\)
+然后是关于第二个方法。这个方法我上面写的有点问题。“数学上设想中等价于正常Token”，仔细想想是不对的。正常模型是这么生成：\(p(x_{t+1}\mid x_{\leq t})\)我靠气死我了LaTeX怎么这么难打
 但是如果加入“删除/改变式Token”的话，Token会变成这样：\(a_t \in V \cup E\)
 V就是p，E是删除、回滚、替换、提交这种。一个状态归约器根据动作序列维护当前有效上下文：\(s_t = \operatorname{reduce}(s_{t-1}, a_t)\)
 这就不等价于单纯扩大词汇表了。动作日志还是单调增加的，但是渲染出来的工作上下文变成了可以变化的。
 
-还是解释下为啥不能天然免重算先吧。可以这么说：模型生成了：A → 错误 B → 基于 B 的 C → 基于 C 的 D。现在删除中间的 B，但想保留 C、D。Transformer里面，C和D的形成的KV Cache都已经受到了B的影响。B的对应的KV删掉了，但是C和D的KV是“根据B的KV算的”。
+还是解释下为啥不能天然免重算先吧。这是第二个方法的一个问题。可以这么说：模型生成了：A → 错误 B → 基于 B 的 C → 基于 C 的 D。现在删除中间的 B，但想保留 C、D。Transformer里面，C和D的形成的KV Cache都已经受到了B的影响。B的对应的KV删掉了，但是C和D的KV是“根据B的KV算的”。
 那就分三个情况：
-1.删除末尾若干 Token。最简单。直接截断 KV Cache，然后从截断点重新生成，成本很低。
-2.修改中间内容，并丢弃其后的全部推理。从修改点截断，然后重新生成后续内容。仍然可行，但需要重算后缀。
-3.修改中间内容，同时保留原后缀。这个不太好，这样的话后面的KV状态就不一致了。有个叫CacheBlend的论文，在arxiv上面。这里面就提到了KV选择性重新算，原因为是不同前文产生的后文KV其实是不等价的。
+1.删除末尾若干 Token。最简单。直接截断 KV Cache，然后从截断点重新生成，成本很低，但是还是要算。但是这样不符合我的设想（删除/改变任意前文）
+2.修改中间内容，并丢弃其后的全部推理。从修改点截断，然后重新生成后续内容。仍然可行，但是还要重算。
+3.修改中间内容，同时保留原后缀。我原先是这么想的，但是这样不太好，因为后面的KV状态就不一致了。我让GPT去帮我找找有没有上下文KV状态不一致的相关研究，还真找到了。
+有个叫CacheBlend的论文，在arxiv上面。这里面就提到了KV选择性重新算，原因为是不同前文产生的后文KV其实是不等价的。
+原文在这里：Large language models (LLMs) often incorporate multiple text chunks in their inputs to provide the necessary contexts.
+To speed up the prefill of the long LLM inputs, one can pre-compute the KV cache of a text and re-use the KV cache when the context is reused as the prefix of another LLM input.
+However, the reused text chunks are not always the input prefix, which makes precomputed KV caches not directly usable since they ignore the text's cross-attention with the preceding texts.
 那第二条路线能获得性能的区域就是：栈式回滚、删除最近推理步骤、Checkpoint、丢弃整条错误分支重新推理。
 没有互联网训练数据反而不是致命问题。让别的模型去合成就好。
 更重要的瓶颈是模型本身能不能意识到自己错了，这个才是机制能否生效的关键。
 
-顺便让GPT帮我搜搜看和我这个想法相关的论文、研究啥的，我也简单看看，给大家总结了下。
+顺便让GPT帮我搜搜看和我这个想法相关的论文、研究啥的。昨天都大概看了一遍。
 首先是第一大类：直接给模型加入“撤销/回退Token”，有点像我的第二种方法。
 
 https://arxiv.org/abs/2306.05426
 https://proceedings.iclr.cc/paper_files/paper/2024/hash/0ee633a6ade45eab4276352b3ee79c7a-Abstract-Conference.html
-这个是SequenceMatch。论文把生成视为模仿学习问题，在词表之外增加Backspace动作。作者通过训练让模型在生成进入OOD区域后撤销最近Token，并在文本生成和算术任务上报告了相对MLE提升。局限是它主要是末尾回退，并不是任意修改很早以前的语义片段。
+SequenceMatch。论文把生成视为模仿学习问题（we formulate sequence generation as an imitation learning (IL) problem。），
+在词表之外增加Backspace动作（introducing a backspace action into the generation process。）。
+作者通过训练让模型在生成进入OOD区域后撤销最近Token。报告PDF里面的图有画，发生了相对MLE提升。局限是它主要是末尾回退，不可以任意修改很早以前的语义片段。
 
 https://arxiv.org/abs/2409.14586
 https://openreview.net/forum?id=Bo62NeU6VF&noteId=Kx9F0PHbw4
-这个是Backtracking Improves Generation Safety。路线是给模型增加[RESET]Token。当模型发现自己正在生成不安全内容时，输出[RESET]，推理API丢弃错误部分，再生成安全回答。训练可结合SFT。虽然应用目标是安全而非推理正确性，但机制基本就是错误推理 特殊Token API修改生成历史 继续推理
+Backtracking Improves Generation Safety。路线是给模型增加[RESET]Token。当模型发现自己正在输出有问题时，输出[RESET]，API丢弃错误部分重新推理，再生成新的回答
+（we propose backtracking, a technique that allows language models to 'undo' and recover from their own unsafe generation through the introduction of a special [RESET] token）。
+训练可结合SFT。虽然应用目标是安全而非推理正确性，但机制基本就是错误推理 特殊Token API修改生成历史 继续推理
 
 https://openreview.net/forum?id=14B5d6NEaH
 https://openreview.net/pdf/238b73fa0aa8697d940827f6657973777e3770bd.pdf
-这个是RL with Backtracking Feedback。方法是将回退细化为“回退X个Token”，并利用Critic对模型实际产生的错误提供反馈，再通过强化学习训练回退策略。主要也是用在安全上，但是进化了一点。细粒度更优了。
+RL with Backtracking Feedback。方法是将回退细化为“回退X个Token”，并利用Critic对模型实际产生的错误提供反馈，再通过强化学习训练回退策略。主要也是用在安全上，但是进化了一点。细粒度更优了。
 
 https://openreview.net/pdf/7419eda5eee0c876bc4a918dafccbc66d53ec6e8.pdf
-ERGO。这个我就看不懂了，下面是GPT给我翻译总结的原话：
+ERGO。这个我看了大半天没看懂，下面是GPT给我翻译总结的原话：
 ERGO 使用模型下一 Token 分布的熵作为低成本不确定性信号：当生成进入高风险区域时，回退并重采样。它更像“外部控制器判断什么时候回滚”，不完全依赖模型主动输出删除 Token。
 
 然后是第二大类：让模型主动删KV Cache，也就是“学会遗忘”，也有点像我的第二种方法。但是这个更“底层”一点，从显式上下文改变转为了KV操作。
@@ -123,3 +131,4 @@ Recurrent Memory Transformer。这个论文的路线是用特殊Memory Token在�
 
 社区里面很早之前就有过我的这种想法，并且有过讨论。比方说这里：https://news.ycombinator.com/item?id=36425375 Giving LLMs a <Backspace> Token。
 还有这里：https://www.reddit.com/r/LocalLLaMA/comments/1nz2lco/why_not_a_backspace_token/ Why not a [backspace] token?
+真是一场酣畅淋漓的思考呀，我昨天晚上梦里都在想这个问题。
